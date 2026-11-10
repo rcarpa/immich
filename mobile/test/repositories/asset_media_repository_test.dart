@@ -297,4 +297,20 @@ void main() {
     expect(livePhotoFile.existsSync(), isTrue);
     expect(records.values, [livePhotoRecord]);
   });
+
+  // immich-sync fork: a copy shared from the offline store is not a download, so no record names it.
+  test('removes the copies of stored files a killed app left behind', () async {
+    when(persistentStorage.retrieveAllTaskRecords).thenAnswer((_) async => []);
+    when(persistentStorage.retrieveAllPausedTasks).thenAnswer((_) async => []);
+    when(() => persistentStorage.removeTaskRecord(any())).thenAnswer((_) async {});
+    final original = File(p.join(tempRoot.path, 'share-original-remote-1-1', 'IMG.jpg'))..createSync(recursive: true);
+    final preview = File(p.join(tempRoot.path, 'share-preview-remote-2-1', 'IMG.jpg'))..createSync(recursive: true);
+    final unrelated = File(p.join(tempRoot.path, 'share_plus', 'IMG.jpg'))..createSync(recursive: true);
+
+    await AssetMediaRepository(_MockNativeSyncApi(), storage).cleanupStaleShareFiles();
+
+    expect(original.parent.existsSync(), isFalse);
+    expect(preview.parent.existsSync(), isFalse);
+    expect(unrelated.existsSync(), isTrue);
+  });
 }

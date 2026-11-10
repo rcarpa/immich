@@ -2,11 +2,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/infrastructure/loaders/image_request.dart';
+import 'package:immich_mobile/infrastructure/repositories/offline_flags.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/presentation/widgets/images/animated_image_stream_completer.dart';
 import 'package:immich_mobile/presentation/widgets/images/image_provider.dart';
 import 'package:immich_mobile/presentation/widgets/images/one_frame_multi_image_stream_completer.dart';
 import 'package:immich_mobile/utils/image_url_builder.dart';
+import 'package:immich_mobile/utils/offline_paths.dart';
 import 'package:openapi/api.dart';
 
 class RemoteImageProvider extends ImageProvider<RemoteImageProvider> {
@@ -71,6 +73,10 @@ class RemoteFullImageProvider extends ImageProvider<RemoteFullImageProvider> {
   final bool edited;
   final bool previewOnly;
 
+  /// immich-sync fork: whether an edited version exists, which decides the offline store's URL for the original.
+  /// Unlike [edited], which asks for that version.
+  final bool isEdited;
+
   /// Physical size of the thumbnail shown before the preview.
   final Size? thumbnailSize;
 
@@ -81,8 +87,26 @@ class RemoteFullImageProvider extends ImageProvider<RemoteFullImageProvider> {
     required this.isAnimated,
     this.edited = true,
     this.previewOnly = false,
+    this.isEdited = false,
     this.thumbnailSize,
   });
+
+  /// immich-sync fork: the same URL the offline store uses.
+  String _originalUrl(String thumbhash) =>
+      offlineOriginalUrl(assetId, isEdited: isEdited, thumbHash: thumbhash, edited: edited);
+
+  /// immich-sync fork: a merged asset carries no thumbhash, so it is read from the synced row. Without it the preview
+  /// and original URLs name no version, and the offline store would serve what it kept under them before an edit.
+  static Future<String> _version(RemoteFullImageProvider key) async {
+    if (key.thumbhash.isNotEmpty) {
+      return key.thumbhash;
+    }
+    try {
+      return await OfflineFlagsRepository.instance.thumbHashOf(key.assetId) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
 
   @override
   Future<RemoteFullImageProvider> obtainKey(ImageConfiguration configuration) {
@@ -136,6 +160,11 @@ class RemoteFullImageProvider extends ImageProvider<RemoteFullImageProvider> {
       return;
     }
 
+    final thumbhash = await _version(key);
+    if (loader.isCancelled) {
+      return;
+    }
+
     final loadOriginal = assetType == AssetType.image && SettingsRepository.instance.appConfig.image.loadOriginal;
     final previewOnlyKey = RemoteFullImageProvider(
       assetId: key.assetId,
@@ -143,12 +172,13 @@ class RemoteFullImageProvider extends ImageProvider<RemoteFullImageProvider> {
       assetType: key.assetType,
       isAnimated: key.isAnimated,
       edited: key.edited,
+      isEdited: key.isEdited,
       previewOnly: true,
     );
     if (!key.previewOnly && PaintingBinding.instance.imageCache.statusForKey(previewOnlyKey).tracked) {
       yield* loader.loadProvider(previewOnlyKey);
     } else {
-      final previewRequest = loader.request = _previewRequest(key);
+      final previewRequest = loader.request = _previewRequest(key, thumbhash);
       yield* loader.loadRequest(previewRequest, decode, isFinal: !loadOriginal || key.previewOnly);
     }
 
@@ -160,7 +190,7 @@ class RemoteFullImageProvider extends ImageProvider<RemoteFullImageProvider> {
       return;
     }
 
-    final originalRequest = loader.request = _originalRequest(key);
+    final originalRequest = loader.request = _originalRequest(key, thumbhash);
     yield* loader.loadRequest(originalRequest, decode, isFinal: true);
   }
 
@@ -171,7 +201,12 @@ class RemoteFullImageProvider extends ImageProvider<RemoteFullImageProvider> {
       return;
     }
 
-    final previewRequest = loader.request = _previewRequest(key);
+    final thumbhash = await _version(key);
+    if (loader.isCancelled) {
+      return;
+    }
+
+    final previewRequest = loader.request = _previewRequest(key, thumbhash);
     yield* loader.loadRequest(previewRequest, decode, isFinal: false);
 
     if (loader.isCancelled) {
@@ -179,7 +214,7 @@ class RemoteFullImageProvider extends ImageProvider<RemoteFullImageProvider> {
     }
 
     // always try original for animated, since previews don't support animation
-    final originalRequest = loader.request = _originalRequest(key);
+    final originalRequest = loader.request = _originalRequest(key, thumbhash);
     final codec = await loader.loadCodecRequest(originalRequest, isFinal: true);
     if (codec == null) {
       if (loader.isCancelled) {
@@ -190,17 +225,17 @@ class RemoteFullImageProvider extends ImageProvider<RemoteFullImageProvider> {
     yield codec;
   }
 
-  RemoteImageRequest _previewRequest(RemoteFullImageProvider key) => RemoteImageRequest(
+  RemoteImageRequest _previewRequest(RemoteFullImageProvider key, String thumbhash) => RemoteImageRequest(
     uri: getThumbnailUrlForRemoteId(
       key.assetId,
       type: AssetMediaSize.preview,
-      thumbhash: key.thumbhash,
+      thumbhash: thumbhash,
       edited: key.edited,
     ),
   );
 
-  RemoteImageRequest _originalRequest(RemoteFullImageProvider key) =>
-      RemoteImageRequest(uri: getOriginalUrlForRemoteId(key.assetId, edited: key.edited));
+  RemoteImageRequest _originalRequest(RemoteFullImageProvider key, String thumbhash) =>
+      RemoteImageRequest(uri: key._originalUrl(thumbhash));
 
   @override
   bool operator ==(Object other) {
@@ -212,12 +247,13 @@ class RemoteFullImageProvider extends ImageProvider<RemoteFullImageProvider> {
           thumbhash == other.thumbhash &&
           isAnimated == other.isAnimated &&
           edited == other.edited &&
-          previewOnly == other.previewOnly;
+          previewOnly == other.previewOnly &&
+          isEdited == other.isEdited;
     }
 
     return false;
   }
 
   @override
-  int get hashCode => Object.hash(assetId, thumbhash, isAnimated, edited, previewOnly);
+  int get hashCode => Object.hash(assetId, thumbhash, isAnimated, edited, previewOnly, isEdited);
 }
