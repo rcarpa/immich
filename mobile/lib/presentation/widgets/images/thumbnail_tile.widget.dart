@@ -9,6 +9,7 @@ import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/extensions/duration_extensions.dart';
 import 'package:immich_mobile/extensions/theme_extensions.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
+import 'package:immich_mobile/presentation/widgets/offline/offline_badge.widget.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/constants.dart';
 import 'package:immich_mobile/providers/asset_viewer/asset_viewer.provider.dart';
 import 'package:immich_mobile/providers/backup/asset_upload_progress.provider.dart';
@@ -146,16 +147,8 @@ class _ThumbnailTileState extends ConsumerState<ThumbnailTile> with TickerProvid
             children: typeIcons,
           ),
         ),
-      if (storageIndicator)
-        switch (asset.storage) {
-          AssetState.local => const Positioned(right: 10, bottom: 6, child: _TileOverlayIcon(Icons.cloud_off_outlined)),
-          AssetState.remote => const Positioned(right: 10, bottom: 6, child: _TileOverlayIcon(Icons.cloud_outlined)),
-          AssetState.merged => const Positioned(
-            right: 10,
-            bottom: 6,
-            child: _TileOverlayIcon(Icons.cloud_done_outlined),
-          ),
-        },
+      // immich-sync fork: upstream's cloud, with the offline mirror's bar under it.
+      if (storageIndicator) Positioned(right: 8, bottom: 6, child: OfflineAvailabilityIndicator(asset: asset)),
       if (asset.isFavorite) const Positioned(left: 10, bottom: 6, child: _TileOverlayIcon(Icons.favorite_rounded)),
     ];
   }
