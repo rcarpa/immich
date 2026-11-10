@@ -12,6 +12,8 @@ pub mod ictcp;
 pub mod image;
 #[cfg(feature = "server")]
 pub mod io;
+#[cfg(feature = "offline_name")]
+pub mod offline_name;
 #[cfg(feature = "server")]
 pub mod raw;
 #[cfg(feature = "rotate")]
